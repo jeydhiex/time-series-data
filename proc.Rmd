@@ -1,0 +1,243 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+
+```{r}
+#install.packages("tidyverse")
+#install.packages("forecast")
+#install.packages("tseries")
+```
+```{r}
+library(tidyverse)
+library(forecast)
+library(TSA)
+library(tseries)
+```
+
+```{r}
+#install.packages('CADFtest')
+library(CADFtest)
+library(TSA)
+#install.packages('forecast')
+library(forecast)
+library(urca)
+```
+
+#KHÔNG CÓ TÍNH MÙA VỤ
+1. Thu thập và khám phá dữ liệu
+```{r}
+data <- (covid_19_data)
+data
+```
+
+Xóa còn 2 cột
+```{r}
+library(dplyr)
+ts_data <- data %>% select(ObservationDate, Confirmed)
+ts_data
+```
+
+Chuyển sang định dạng Date
+```{r}
+library(lubridate)
+
+# Chuyển cột ngày về dạng Date
+data$ObservationDate <- as.Date(data$ObservationDate, format = "%m/%d/%Y")
+```
+
+Gộp theo ngày
+```{r}
+library(dplyr)
+data_sum <- data %>%
+  #filter(`Country/Region` == "Mainland China") %>%
+  group_by(ObservationDate) %>%
+  summarise(
+    Total_Confirmed = sum(Confirmed, na.rm = TRUE)
+)
+data_sum
+str(data_sum)
+```
+2. Vẽ đồ thị chuỗi thời gian
+```{r}
+data_sum
+ts_data <- ts(data_sum$Total_Confirmed)
+plot.ts(ts_data, ylab=expression(Y[t]), xlab='Time', type='l', col='red', main=expression(paste('Chuỗi thời gian' )))
+```
+
+3. Kiểm tra tính dừng bằng Augmented Dickey-Fuller Test với CADFtest
+```{r}
+adf.test(ts_data)
+
+library(urca)
+CADFtest( ts_data , type = "trend", max.lag.y = 2)
+par(mfrow=c(1,2))
+acf(ts_data)
+pacf(ts_data)
+eacf(ts_data)
+```
+Vì p-value = 0.2331 > 0.05 --> Dữ liệu chưa dừng 
+Lấy sai phân bậc 1
+```{r}
+ts_diff <- diff(ts_data, differences = 1)
+plot.ts(ts_diff,xlab = "Time", main=expression(paste("Sai phân bậc 1")) )
+adf.test(ts_diff)
+par(mfrow=c(1,2))
+acf(ts_diff)
+pacf(ts_diff)
+```
+Lấy sai phân bậc 2
+```{r}
+ts_diff2 <- diff(ts_data, differences = 2)
+plot.ts(ts_diff2,xlab = "Time", main=expression(paste("Sai phân bậc 2")) )
+adf.test(ts_diff2)
+CADFtest(ts_diff2)
+par(mfrow=c(1,2))
+acf(ts_diff2)
+pacf(ts_diff2)
+```
+Dữ liệu đã dừng
+4. Vẽ biểu đồ ACF và PACF
+Loại bỏ giá trị thiếu
+```{r}
+sum(is.na(ts_diff2))
+ts_diff2 <- na.omit(ts_diff2)
+```
+
+```{r}
+par(mfrow=c(1,2))
+acf(ts_diff2, main=expression(paste('ACF sau khi sai phân 2')))
+acf(ts_diff2, lag.max = 7, plot = FALSE)
+
+pacf(ts_diff2,main=expression(paste('PACF sau khi sai phân 2')))
+pacf(ts_diff2, lag.max = 7, plot = FALSE)
+
+eacf(ts_diff2)
+```
+ARIMA(2,2,3)
+ARIMA(1,2,2)
+ARIMA(1,2,1) 
+ARIMA(3,2,2)
+
+
+5. Train dữ liệu với các mô hình đề xuất 
+```{r}
+model1 <- arima(ts_data, order = c(2,2,3))
+model2 <- arima(ts_data, order = c(1,2,2))
+model3 <- Arima(ts_data, order = c(1,2,1))
+model4 <- Arima(ts_data, order = c(3,2,2))
+model1
+model2
+model3
+model4
+```
+6. Khảo sát các tham số và chỉ tiêu AIC, BIC của từng mô hình
+```{r}
+comparison <- data.frame(
+  Model = c("ARIMA(2,2,1)", "ARIMA(1,2,2)", "ARIMA(1,2,1)", "ARIMA(3,2,2)"),
+  AIC = c(AIC(model1), AIC(model2), AIC(model3), AIC(model4)),
+  BIC = c(BIC(model1), BIC(model2), BIC(model3), BIC(model4))
+)
+
+print(comparison)
+```
+Chọn mô hình có giá trị AIC, BIC nhỏ nhất:
+- ARIMA(2,2,1)
+- ARIMA(3,2,2)
+
+## Đánh giá mô hình
+7. Vẽ biểu đồ Q-Q plot để kiểm tra phân phối phần dư
+```{r}
+# ARIMA(2,2,1)
+res_model1 <- residuals(model1)
+plot(res_model1, main="Phần dư model1", type="l")
+abline(h = 0, col=c(2))
+acf(res_model1)
+
+Box.test(res_model1, lag=7, type="Ljung-Box")
+
+shapiro.test(res_model1)
+
+qqnorm(res_model1)
+qqline(res_model1, col = "red")
+```
+
+```{r}
+# ARIMA(3,2,2)
+res_model4 <- residuals(model4)
+plot(res_model4, main="Phần dư model4", type="l")
+abline(h = 0, col=c(2))
+acf(res_model4)
+
+Box.test(res_model4, lag=7, type="Ljung-Box")
+
+shapiro.test(res_model4)
+
+qqnorm(res_model4)
+qqline(res_model4, col = "red")
+```
+
+
+```{r}
+hist(rstandard(model1),xlab='Standardized Residuals')
+hist(rstandard(model4),xlab='Standardized Residuals')
+```
+
+```{r}
+tsdiag(model1, gof = 15, omit.initial = FALSE) 
+tsdiag(model4, gof = 15, omit.initial = FALSE) 
+```
+
+```{r}
+model_arima <- Arima(ts_data, order = c(2,2,1))
+summary(model_arima)
+autoplot(forecast(model_arima, h = 24))
+model_arima1 <- Arima(ts_data, order = c(3,2,2))
+summary(model_arima1)
+autoplot(forecast(model_arima1, h = 24))
+```
+
+```{r}
+library(rugarch)
+library(quantmod)
+library(tseries)
+library(FinTS)
+```
+
+```{r}
+rss1 <- res_model1^2
+rss4 <- res_model4^2
+Box.test(rss1, lag=7, type="Ljung-Box")
+Box.test(rss4, lag=7, type="Ljung-Box")
+par(mfrow=c(1,2))
+acf(rss1, lag=20)
+acf(rss4, lag=20)
+print(ArchTest(rss1), lag = 10)
+print(ArchTest(rss4), lag = 10)
+```
+
+```{r}
+acf(rss4, main = "ACF ARMA(3,2) sau bình phương phần dư", lag=20)
+pacf(rss4, main = "PACF ARMA(3,2) sau bình phương phần dư", lag=20)
+```
+
+```{r}
+# 5. Ước lượng mô hình GARCH(1,0)
+spec = ugarchspec(variance.model = list(model = "sGARCH", 
+                                        garchOrder = c(1, 0),
+                                        submodel = NULL,
+                                        external.regressors = NULL,
+                                        variance.targeting = FALSE),
+                      mean.model = list(armaOrder = c(0, 0), 
+                                     external.regressors = NULL,
+                                     arfima = TRUE),
+                      fixed.pars = list(arfima=0),
+                      distribution.model = "norm")
+
+fit <- ugarchfit(spec = spec, data = ts_data, solver.control = list(trace=0))
+
+plot(fit,which="all")
+# 8. Dự báo phương sai trong 20 bước
+forecast <- ugarchforecast(fit, n.ahead = 20)
+plot(forecast, which = 3) # volatility forecast 
+```

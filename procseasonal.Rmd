@@ -1,0 +1,169 @@
+---
+title: "R Notebook"
+output: html_notebook
+---
+#PHÂN TÍCH CHUỖI THỜI GIAN CÓ MÙA VỤ
+1. Add dữ liệu
+```{r}
+library(tidyverse)
+library(forecast)
+library(TSA)
+library(tseries)
+library(urca)
+library(CADFtest)
+```
+
+```{r}
+df <- (HospitalityEmployees)
+df
+summary(df)
+str(df)
+head(df)
+frequency(df)
+```
+2. Vẽ đồ thị chuỗi thời gian
+```{r}
+ts_df <- ts(df$Employees, frequency = 12) 
+plot.ts(ts_df, ylab=expression(Y[t]), xlab='Time', type='l', main=expression(paste('Chuỗi thời gian' )))
+```
+
+```{r}S
+ndiffs(ts_df)
+nsdiffs(ts_df)
+```
+2. Nhận diện tính mùa vụ
+```{r}
+decomposed <- stl(ts_df, s.window = "periodic")
+plot(decomposed)
+```
+3. Kiểm tra tính dừng
+```{r}
+adf.test(ts_df)
+
+library(urca)
+CADFtest(ts_df, type = "trend", max.lag.y = 12)
+```
+Vì p-value = 0.99 > 0.05 --> Dữ liệu chưa dừng 
+Lấy sai phân bậc 1
+```{r}
+# Sai phân bậc 1 và bậc mùa (chu kỳ 12)
+ts_ssdiff <- diff(ts_df, differences = 1)
+ts_seasonal_diff1 <- diff(ts_ssdiff, lag = 12)
+
+par(mfrow = c(3,1))
+plot(ts_df, main="Chuỗi gốc")
+plot(ts_ssdiff, main="Chuỗi sau khi sai phân")
+plot(ts_seasonal_diff1, main="Chuỗi sau khi sai phân theo mùa")
+
+adf.test(ts_seasonal_diff1)
+CADFtest(ts_seasonal_diff1,type = "trend", max.lag.y = 12)
+```
+p-value = 0.01 < 0.05 -> Dữ liệu dừng
+4. Vẽ biểu đồ ACF và PACF
+Loại bỏ giá trị thiếu
+```{r}
+sum(is.na(ts_seasonal_diff1))
+ts_seasonal_diff <- na.omit(ts_seasonal_diff1)
+```
+
+```{r}
+par(mfrow=c(1,2))
+acf(ts_seasonal_diff1, main=expression(paste('ACF sau khi sai phân 1')))
+acf(ts_seasonal_diff1, lag.max = 20, plot = FALSE)
+
+pacf(ts_seasonal_diff1,main=expression(paste('PACF sau khi sai phân 1')))
+pacf(ts_seasonal_diff1, lag.max = 20, plot = FALSE)
+
+eacf(ts_seasonal_diff1)
+```
+
+
+```{r}
+model <- auto.arima(ts_df, seasonal = TRUE)
+summary(model)
+```
+###5. Xây dựng mô hình SARIMA
+Dựa vào bảng EACF, đề xuất 3 mô hình SARIMA
+SARIMA(1,1,2)(1,1,2)[12] 
+SARIMA(1,1,1)(1,1,2)[12]
+SARIMA(0,1,2)(1,1,2)[12]
+SARIMA(0,1,0)(1,1,2)[12]
+Train dữ liệu với các mô hình đề xuất 
+```{r}
+models1 <- arima(ts_df, order = c(1,1,2), seasonal = list(order = c(1,1,2), period = 12))
+models2 <- arima(ts_df, order = c(1,1,1), seasonal = list(order = c(1,1,2), period = 12))
+models3 <- arima(ts_df, order = c(0,1,2), seasonal = list(order = c(1,1,2), period = 12))
+models4 <- arima(ts_df, order = c(0,1,0), seasonal = list(order = c(1,1,2), period = 12))
+models1
+models2
+models3
+models4
+```
+
+6. Khảo sát các tham số và chỉ tiêu AIC, BIC của từng mô hình và chọn ra 2 mô hình
+```{r}
+comparison <- data.frame(
+  Model = c("SARIMA(1,1,2)(1,1,2)", "SARIMA(1,1,1)(1,1,2)", "SARIMA(0,1,2)(1,1,2)", "SARIMA(0,1,0)(1,1,2)"),
+  AIC = c(AIC(models1), AIC(models2), AIC(models3), AIC(models4)),
+  BIC = c(BIC(models1), BIC(models2), BIC(models3), BIC(models4))
+)
+
+print(comparison)
+```
+Chọn mô hình có giá trị AIC, BIC nhỏ nhất: 
+- SARIMA(1,1,2)(1,1,2)[12]
+
+7. Vẽ biểu đồ Q-Q plot để kiểm tra phân phối phần dư
+```{r}
+plot(ts_seasonal_diff1, main=expression(paste(Y[t])), type="l")
+
+qqnorm((ts_seasonal_diff1), main=expression(paste('Normal Q-Q plot of', ~~Y[t]))); qqline((ts_seasonal_diff1))
+```
+
+## Đánh giá mô hình
+```{r}
+plot(models1$residuals, main="Phần dư models1", type="l")
+abline(h = 0, col=c(2))
+acf(as.vector(models1$residuals), lag.max = 50)
+
+Box.test(models1$residuals, lag=7, type="Ljung-Box")
+
+shapiro.test(models1$residuals)
+
+qqnorm((models1$residuals), main=expression(paste('Normal Q-Q plot'))); qqline((models1$residuals))
+
+
+abline(h = 0, col=c(2))
+hist(models1$residuals,xlab='Standardized Residuals')
+```
+```{r}
+plot(models2$residuals, main="Phần dư models2", type="l")
+abline(h = 0, col=c(2))
+acf(as.vector(models2$residuals), lag.max = 50)
+
+Box.test(models2$residuals, lag=7, type="Ljung-Box")
+
+shapiro.test(models2$residuals)
+
+qqnorm((models2$residuals), main=expression(paste('Normal Q-Q plot'))); qqline((models2$residuals))
+
+
+abline(h = 0, col=c(2))
+hist(models2$residuals,xlab='Standardized Residuals')
+```
+
+```{r}
+tsdiag(models1, gof = 15, omit.initial = FALSE) 
+tsdiag(models2, gof = 15, omit.initial = FALSE) 
+```
+```{r}
+model_sarima <- Arima(ts_df, order = c(1,1,2), seasonal = list(order = c(1,1,2), period = 12))
+summary(model_sarima)
+autoplot(forecast(model_sarima, h = 24))
+```
+
+```{r}
+model_sarima1 <- Arima(ts_df, order = c(1,1,1), seasonal = list(order = c(1,1,2), period = 12))
+summary(model_sarima1)
+autoplot(forecast(model_sarima1, h = 24))
+```
